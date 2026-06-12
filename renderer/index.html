@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>交互文字粒子装置</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #05050a; }
+canvas { display: block; position: fixed; inset: 0; }
+#toggle-panel {
+  position: fixed; top: 16px; left: 16px; z-index: 20;
+  width: 42px; height: 42px; border: 0; border-radius: 12px;
+  background: rgba(255,255,255,0.08); backdrop-filter: blur(8px);
+  color: #94a3b8; cursor: pointer; font-size: 18px;
+  border: 1px solid rgba(255,255,255,0.06);
+  transition: all .2s;
+}
+#toggle-panel:hover { background: rgba(255,255,255,0.14); color: #e2e8f0; }
+#panel {
+  position: fixed; top: 16px; left: 16px; z-index: 19;
+  width: 320px; background: rgba(10,10,20,0.85);
+  backdrop-filter: blur(16px); border-radius: 16px;
+  padding: 20px; color: #e2e8f0;
+  border: 1px solid rgba(255,255,255,0.06);
+  transition: transform .3s cubic-bezier(.4,0,.2,1), opacity .3s;
+  max-height: calc(100vh - 32px); overflow-y: auto;
+}
+#panel.hidden { transform: translateX(-340px); opacity: 0; pointer-events: none; }
+#panel label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 4px; }
+#panel input[type="range"] { width: 100%; accent-color: #6366f1; }
+#panel select { width: 100%; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 6px 8px; color: #e2e8f0; font-size: 13px; }
+.param-row { margin-bottom: 12px; }
+.param-row .flex { display: flex; justify-content: space-between; align-items: center; }
+.param-row .val { font-size: 12px; color: #6366f1; font-weight: 600; min-width: 32px; text-align: right; }
+.status-bar {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 15;
+  background: rgba(10,10,20,0.7); backdrop-filter: blur(8px);
+  border-radius: 12px; padding: 8px 18px;
+  border: 1px solid rgba(255,255,255,0.06);
+  color: #94a3b8; font-size: 12px;
+  display: flex; align-items: center; gap: 14px;
+  white-space: nowrap;
+}
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+.status-dot.on { background: #10b981; box-shadow: 0 0 8px rgba(16,185,129,.4); }
+.status-dot.asr { background: #f59e0b; }
+.status-dot.asr.on { background: #10b981; box-shadow: 0 0 8px rgba(16,185,129,.4); }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<button id="toggle-panel"><i class="fa fa-sliders"></i></button>
+
+<div id="panel">
+  <div class="flex items-center justify-between mb-4">
+    <span class="font-semibold text-sm"><i class="fa fa-magic text-indigo-400 mr-1"></i>粒子装置</span>
+  </div>
+
+  <div class="param-row">
+    <div class="flex"><label>粒子数量上限</label><span class="val" id="v-maxParticles">3000</span></div>
+    <input type="range" id="maxParticles" min="500" max="10000" value="3000" step="100">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>发射速率</label><span class="val" id="v-emitRate">2</span></div>
+    <input type="range" id="emitRate" min="1" max="10" value="2" step="1">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>流场强度</label><span class="val" id="v-flowStrength">0.3</span></div>
+    <input type="range" id="flowStrength" min="0" max="1" value="0.3" step="0.01">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>SDF 排斥力</label><span class="val" id="v-sdfRepel">0.5</span></div>
+    <input type="range" id="sdfRepel" min="0" max="1.5" value="0.5" step="0.01">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>阻尼系数</label><span class="val" id="v-damping">0.94</span></div>
+    <input type="range" id="damping" min="0.8" max="0.99" value="0.94" step="0.01">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>粒子寿命(秒)</label><span class="val" id="v-lifeTime">5</span></div>
+    <input type="range" id="lifeTime" min="2" max="15" value="5" step="0.5">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>文字大小</label><span class="val" id="v-fontSize">22</span></div>
+    <input type="range" id="fontSize" min="10" max="48" value="22" step="1">
+  </div>
+  <div class="param-row">
+    <div class="flex"><label>残影衰减</label><span class="val" id="v-trailFade">25</span></div>
+    <input type="range" id="trailFade" min="5" max="60" value="25" step="1">
+  </div>
+  <div class="param-row">
+    <label>色板</label>
+    <select id="colorTheme">
+      <option value="neon">霓虹（蓝橙）</option>
+      <option value="fire">火焰（红黄）</option>
+      <option value="ocean">深海（蓝紫）</option>
+      <option value="mono">单色白</option>
+    </select>
+  </div>
+</div>
+
+<div class="status-bar">
+  <span class="status-dot" id="dot-cam"></span><span id="status-cam">等待连接</span>
+  <span style="color:#334155;">|</span>
+  <span class="status-dot asr" id="dot-asr"></span><span id="status-asr">ASR 离线</span>
+  <span style="color:#334155;">|</span>
+  <span id="status-particles">粒子: 0</span>
+  <span style="color:#334155;">|</span>
+  <span id="status-fps">FPS: 0</span>
+</div>
+
+<script>
+// ============================================================
+// 画布 & 参数
+// ============================================================
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// 离线 canvas（用于 trail 与 post-processing）
+const trailCanvas = document.createElement('canvas');
+const trailCtx = trailCanvas.getContext('2d');
+
+function resizeTrail() { trailCanvas.width = W; trailCanvas.height = H; }
+resizeTrail();
+
+// ============================================================
+// 状态
+// ============================================================
+const state = {
+  maxParticles: 3000,
+  emitRate: 2,
+  flowStrength: 0.3,
+  sdfRepel: 0.5,
+  damping: 0.94,
+  lifeTime: 5,
+  fontSize: 22,
+  trailFade: 25,
+  colorTheme: 'neon',
+};
+
+let mouthPos = { x: 0.5, y: 0.5 };             // 归一化
+let mouthSmooth = { x: 0.5, y: 0.5 };
+let charQueue = [];                              // 待发射字符
+let particles = [];
+let obstacles = [];
+let sdfGrid = null;
+let sdfW = 64, sdfH = 64;
+
+let connected = false;
+let asrActive = false;
+let lastFrameTime = 0;
+let frameCount = 0;
+let fps = 0;
+let fpsTimer = 0;
+
+// ============================================================
+// SDF 类（Canvas 上实现）
+// ============================================================
+class SDF {
+  constructor(w, h) {
+    this.w = w;
+    this.h = h;
+    this.data = new Float32Array(w * h);
+    this.gradX = new Float32Array(w * h);
+    this.gradY = new Float32Array(w * h);
+  }
+
+  /** 从 obstacles 重建 SDF */
+  rebuild(obsList) {
+    const { w, h } = this;
+    // 1. 画 mask
+    const scaleX = w / H;
+    const scaleY = h / H;
+    const mask = new Uint8Array(w * h);
+    for (const obs of obsList) {
+      const cx = obs.cx * w;
+      const cy = obs.cy * h;
+      const rx = Math.max(2, obs.w * w / 2);
+      const ry = Math.max(2, obs.h * h / 2);
+      // 画椭圆（简单的 rasterize）
+      for (let j = Math.max(0, Math.floor(cy - ry)); j < Math.min(h, Math.ceil(cy + ry)); j++) {
+        for (let i = Math.max(0, Math.floor(cx - rx)); i < Math.min(w, Math.ceil(cx + rx)); i++) {
+          const dx = (i - cx) / rx;
+          const dy = (j - cy) / ry;
+          if (dx * dx + dy * dy <= 1) mask[j * w + i] = 255;
+        }
+      }
+    }
+
+    // 2. distanceTransform (2-pass EDT)
+    const dist = new Float32Array(w * h);
+    const inf = 1e10;
+    for (let i = 0; i < w * h; i++) dist[i] = mask[i] ? 0 : inf;
+
+    // Pass 1: top-left
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const idx = j * w + i;
+        if (j > 0) dist[idx] = Math.min(dist[idx], dist[(j-1)*w + i] + 1);
+        if (i > 0) dist[idx] = Math.min(dist[idx], dist[j*w + (i-1)] + 1);
+      }
+    }
+    // Pass 2: bottom-right
+    for (let j = h - 1; j >= 0; j--) {
+      for (let i = w - 1; i >= 0; i--) {
+        const idx = j * w + i;
+        if (j < h - 1) dist[idx] = Math.min(dist[idx], dist[(j+1)*w + i] + 1);
+        if (i < w - 1) dist[idx] = Math.min(dist[idx], dist[j*w + (i+1)] + 1);
+      }
+    }
+
+    // 归一化 & 计算梯度
+    let maxDist = 0;
+    for (let i = 0; i < w * h; i++) { if (dist[i] > maxDist) maxDist = dist[i]; }
+    const invMax = maxDist > 0 ? 1 / maxDist : 1;
+
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const idx = j * w + i;
+        this.data[idx] = dist[idx] * invMax;
+
+        // 梯度（中心差分）
+        const left  = i > 0 ? dist[j * w + (i - 1)] : dist[idx];
+        const right = i < w - 1 ? dist[j * w + (i + 1)] : dist[idx];
+        const up    = j > 0 ? dist[(j - 1) * w + i] : dist[idx];
+        const down  = j < h - 1 ? dist[(j + 1) * w + i] : dist[idx];
+        let gx = (right - left) * invMax;
+        let gy = (down - up) * invMax;
+        const len = Math.sqrt(gx * gx + gy * gy);
+        if (len > 0.001) { gx /= len; gy /= len; }
+        this.gradX[idx] = gx;
+        this.gradY[idx] = gy;
+      }
+    }
+  }
+
+  sample(x, y) {
+    const ix = x * (this.w - 1);
+    const iy = y * (this.h - 1);
+    const i = Math.floor(ix), j = Math.floor(iy);
+    const fx = ix - i, fy = iy - j;
+    const i1 = Math.max(0, Math.min(this.w - 1, i));
+    const j1 = Math.max(0, Math.min(this.h - 1, j));
+    const i2 = Math.max(0, Math.min(this.w - 1, i + 1));
+    const j2 = Math.max(0, Math.min(this.h - 1, j + 1));
+    const a = this.data[j1 * this.w + i1];
+    const b = this.data[j1 * this.w + i2];
+    const c = this.data[j2 * this.w + i1];
+    const d = this.data[j2 * this.w + i2];
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  }
+
+  sampleGrad(x, y) {
+    const ix = x * (this.w - 1);
+    const iy = y * (this.h - 1);
+    const i = Math.floor(ix), j = Math.floor(iy);
+    const fx = ix - i, fy = iy - j;
+    const i1 = Math.max(0, Math.min(this.w - 1, i));
+    const j1 = Math.max(0, Math.min(this.h - 1, j));
+    const i2 = Math.max(0, Math.min(this.w - 1, i + 1));
+    const j2 = Math.max(0, Math.min(this.h - 1, j + 1));
+    const gx = this.gradX[j1 * this.w + i1];
+    const gy = this.gradY[j1 * this.w + i1];
+    return { x: gx, y: gy };
+  }
+}
+
+let sdf = new SDF(64, 64);
+
+// ============================================================
+// 粒子类
+// ============================================================
+class CharParticle {
+  constructor(char, x, y) {
+    this.char = char;
+    this.x = x;
+    this.y = y;
+    this.vx = (Math.random() - 0.5) * 0.4;
+    this.vy = -(Math.random() * 0.4 + 0.2);
+    this.life = 1;
+    this.maxLife = 1;
+    this.size = state.fontSize;
+    this.targetSize = state.fontSize;
+  }
+
+  update(dt, idx, allParticles) {
+    const s = state;
+
+    // 1. 流场对流
+    const grad = sdf.sampleGrad(this.x, this.y);
+    // 只在物体附近（SDF 小）时使用梯度方向推动
+    const dist = sdf.sample(this.x, this.y);
+    const flowStrength = s.flowStrength * (1 - Math.min(1, dist * 3));
+    this.vx += grad.x * flowStrength * dt * 60;
+    this.vy += grad.y * flowStrength * dt * 60;
+
+    // curl noise 让流线更有机
+    const t = performance.now() * 0.0003;
+    const noiseVal = Math.sin(this.x * 8 + t) * Math.cos(this.y * 6 + t * 0.7);
+    this.vx += Math.cos(noiseVal * 6) * 0.08 * dt * 60;
+    this.vy += Math.sin(noiseVal * 6) * 0.08 * dt * 60;
+
+    // 2. SDF 排斥（近物体时推开）
+    if (dist < 0.08) {
+      const pushStr = (0.08 - dist) / 0.08 * s.sdfRepel;
+      this.vx += grad.x * pushStr * dt * 60;
+      this.vy += grad.y * pushStr * dt * 60;
+    }
+
+    // 3. 粒子间排斥（空间哈希优化)
+    const repelRadius = 0.02;
+    const maxNeighbors = 5;
+    let count = 0;
+    for (let j = idx + 1; j < allParticles.length && count < maxNeighbors; j++) {
+      const other = allParticles[j];
+      const dx = this.x - other.x;
+      const dy = this.y - other.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < repelRadius && d > 0.001) {
+        const force = 0.04 / (d + 0.01);
+        this.vx += (dx / d) * force * dt * 60;
+        this.vy += (dy / d) * force * dt * 60;
+        count++;
+      }
+    }
+
+    // 4. 阻尼
+    this.vx *= s.damping;
+    this.vy *= s.damping;
+
+    // 5. 边界约束
+    const margin = 0.01;
+    if (this.x < -margin) { this.x = -margin; this.vx *= -0.3; }
+    if (this.x > 1 + margin) { this.x = 1 + margin; this.vx *= -0.3; }
+    if (this.y < -margin) { this.y = -margin; this.vy *= -0.3; }
+    if (this.y > 1 + margin) { this.y = 1 + margin; this.vy *= -0.3; }
+
+    // 6. 更新位置
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+
+    // 7. 生命周期
+    this.life -= dt / s.lifeTime;
+
+    // 8. 动态大小（速度越大字越大）
+    const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+    this.targetSize = s.fontSize + speed * 30;
+    this.size += (this.targetSize - this.size) * 0.08;
+
+    return this.life > 0;
+  }
+}
+
+// ============================================================
+// 嘴部发射器
+// ============================================================
+class MouthEmitter {
+  constructor() { this.buffer = []; }
+
+  pushText(text) {
+    for (const ch of text) this.buffer.push(ch);
+  }
+
+  emit(count) {
+    const emitted = [];
+    for (let i = 0; i < count && this.buffer.length > 0; i++) {
+      const ch = this.buffer.shift();
+      if (!ch || ch === ' ') continue;
+      const oy = (Math.random() - 0.5) * 0.015;
+      emitted.push(new CharParticle(ch, mouthSmooth.x, mouthSmooth.y + oy));
+    }
+    return emitted;
+  }
+}
+
+const emitter = new MouthEmitter();
+
+// ============================================================
+// WebSocket 连接
+// ============================================================
+let ws = null;
+
+function connectWebSocket() {
+  if (ws && ws.readyState === WebSocket.OPEN) return;
+  ws = new WebSocket('ws://127.0.0.1:8765');
+  ws.onopen = () => {
+    connected = true;
+    document.getElementById('dot-cam').className = 'status-dot on';
+    document.getElementById('status-cam').textContent = '已连接';
+  };
+  ws.onclose = () => {
+    connected = false;
+    document.getElementById('dot-cam').className = 'status-dot';
+    document.getElementById('status-cam').textContent = '等待连接';
+    setTimeout(connectWebSocket, 2000);
+  };
+  ws.onerror = () => { ws.close(); };
+  ws.onmessage = (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      onSceneFrame(data);
+    } catch (err) { /* ignore parse errors */ }
+  };
+}
+
+connectWebSocket();
+
+// ============================================================
+// AI 模拟器（无 WebSocket 数据时自动运行）
+// ============================================================
+function simulateAI() {
+  if (connected) return; // 有真实数据时不模拟
+
+  // 模拟嘴部运动：缓慢在屏幕中心区域画 8 字
+  const t = performance.now() * 0.0005;
+  const simMouth = {
+    x: 0.5 + Math.sin(t) * 0.15,
+    y: 0.5 + Math.sin(t * 1.3) * 0.12,
+  };
+  const f = 0.25;
+  mouthSmooth.x += (simMouth.x - mouthSmooth.x) * f;
+  mouthSmooth.y += (simMouth.y - mouthSmooth.y) * f;
+
+  // 模拟障碍物：3 个浮动椭圆
+  const simObstacles = [
+    { id: 0, cx: 0.3 + Math.sin(t * 0.4) * 0.1, cy: 0.4 + Math.cos(t * 0.3) * 0.08, w: 0.15, h: 0.25, label: "person" },
+    { id: 1, cx: 0.7 + Math.sin(t * 0.5 + 1) * 0.08, cy: 0.55 + Math.cos(t * 0.35) * 0.06, w: 0.12, h: 0.3, label: "chair" },
+    { id: 2, cx: 0.5 + Math.sin(t * 0.2 + 2) * 0.12, cy: 0.3 + Math.cos(t * 0.25) * 0.05, w: 0.1, h: 0.1, label: "vase" },
+  ];
+  obstacles = simObstacles;
+  sdf.rebuild(obstacles);
+
+  // 模拟 ASR 文字：每 3 秒产出一段新文字
+  if (performance.now() % 3000 < 50) {
+    const texts = [
+      "你好世界",
+      "粒子在流动",
+      "文字会呼吸",
+      "声音变成光",
+      "字母跳舞",
+      "实时交互",
+      "艺术装置",
+      "科技与美",
+    ];
+    const idx = Math.floor(performance.now() / 3000) % texts.length;
+    emitter.pushText(texts[idx]);
+
+    asrActive = true;
+    document.getElementById('dot-asr').className = 'status-dot asr on';
+    document.getElementById('status-asr').textContent = 'ASR 模拟';
+  }
+}
+
+// ============================================================
+// 场景帧处理
+// ============================================================
+function onSceneFrame(data) {
+  // 嘴部位置
+  if (data.mouth) {
+    const mx = data.mouth.x;
+    const my = data.mouth.y;
+    mouthPos.x = mx;
+    mouthPos.y = my;
+    // 低通平滑
+    const f = 0.25;
+    mouthSmooth.x += (mx - mouthSmooth.x) * f;
+    mouthSmooth.y += (my - mouthSmooth.y) * f;
+  }
+
+  // ASR 文本
+  if (data.text_buffer && data.text_buffer.length > 0) {
+    asrActive = true;
+    document.getElementById('dot-asr').className = 'status-dot asr on';
+    document.getElementById('status-asr').textContent = 'ASR 在线';
+    const text = data.text_buffer.map(t => t.char).join('');
+    emitter.pushText(text);
+  }
+
+  // 障碍物
+  if (data.obstacles && data.obstacles.length > 0) {
+    obstacles = data.obstacles;
+    // 重建 SDF
+    sdf.rebuild(obstacles);
+  } else {
+    obstacles = [];
+  }
+
+  // SDF grid (optional)
+  if (data.sdf_grid && data.sdf_grid.data) {
+    // 从 Python 侧传来的 SDF（fallback）
+  }
+}
+
+// ============================================================
+// 渲染主循环
+// ============================================================
+function getColor(sdfVal, life) {
+  const theme = state.colorTheme;
+  const a = life;
+  let r, g, b;
+
+  switch (theme) {
+    case 'neon':
+      // 近物体暖橙 -> 远物体冷蓝
+      const t = Math.max(0, Math.min(1, 1 - sdfVal * 2));
+      r = (200 + 55 * t) * a;
+      g = (120 + 80 * (1 - t)) * a;
+      b = (80 + 175 * (1 - t)) * a;
+      break;
+    case 'fire':
+      r = (255 - 50 * sdfVal) * a;
+      g = (180 - 120 * sdfVal) * a;
+      b = (50 - 40 * sdfVal) * a;
+      break;
+    case 'ocean':
+      r = (30 + 40 * sdfVal) * a;
+      g = (80 + 80 * sdfVal) * a;
+      b = (180 + 75 * sdfVal) * a;
+      break;
+    default: // mono
+      r = g = b = (200 + 55 * (1 - sdfVal)) * a;
+  }
+  return { r: Math.round(r), g: Math.round(g), b: Math.round(b) };
+}
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function drawObstacles() {
+  if (!obstacles.length) return;
+  ctx.save();
+  obstacles.forEach(obs => {
+    const cx = obs.cx * W;
+    const cy = obs.cy * H;
+    const rx = obs.w * W / 2;
+    const ry = obs.h * H / 2;
+    ctx.strokeStyle = 'rgba(99,102,241,0.15)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+function render(timestamp) {
+  const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+  lastFrameTime = timestamp;
+  frameCount++;
+
+  // FPS
+  if (timestamp - fpsTimer > 1000) {
+    fps = frameCount;
+    frameCount = 0;
+    fpsTimer = timestamp;
+    document.getElementById('status-fps').textContent = `FPS: ${fps}`;
+  }
+
+  const s = state;
+
+  // ---- AI 模拟（离线时自动运行）----
+  simulateAI();
+
+  // ---- 0. 粒子发射 ----
+  if (charQueue.length > 0 || emitter.buffer.length > 0) {
+    const newP = emitter.emit(s.emitRate);
+    particles.push(...newP);
+  }
+
+  // ---- 1. 物理更新 ----
+  const alive = [];
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    if (p.update(dt, i, particles)) {
+      alive.push(p);
+    }
+  }
+
+  // 上限裁剪
+  if (alive.length > s.maxParticles) {
+    alive.splice(0, alive.length - s.maxParticles);
+  }
+  particles = alive;
+  document.getElementById('status-particles').textContent = `粒子: ${particles.length}`;
+
+  // ---- 2. 绘制 ----
+  // 后台暗色渐变
+  const grad = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.6);
+  grad.addColorStop(0, '#0a0a1a');
+  grad.addColorStop(1, '#05050a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // 障碍物指示
+  drawObstacles();
+
+  // 嘴部光晕
+  const mx = mouthSmooth.x * W;
+  const my = mouthSmooth.y * H;
+  const glow = ctx.createRadialGradient(mx, my, 2, mx, my, 40);
+  glow.addColorStop(0, 'rgba(99,102,241,0.12)');
+  glow.addColorStop(1, 'rgba(99,102,241,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(mx, my, 40, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ---- 粒子渲染 ----
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // 按 y 排序（远小近大效果）
+  particles.sort((a, b) => a.y - b.y);
+
+  for (const p of particles) {
+    const px = p.x * W;
+    const py = p.y * H;
+    const sdfVal = sdf.sample(p.x, p.y);
+    const col = getColor(sdfVal, p.life);
+    const fade = p.life < 0.15 ? easeInOutCubic(p.life / 0.15) : 1;
+    const alpha = fade * (0.7 + 0.3 * p.life);
+    const size = p.size * (0.8 + 0.4 * p.life);
+
+    ctx.font = `600 ${size}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+    ctx.fillStyle = `rgba(${col.r},${col.g},${col.b},${alpha})`;
+    ctx.shadowColor = `rgba(${col.r},${col.g},${col.b},${alpha * 0.6})`;
+    ctx.shadowBlur = size * 0.6;
+
+    // 旋转对齐速度方向
+    const angle = Math.atan2(p.vy, p.vx);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(angle + Math.PI / 2);
+    ctx.fillText(p.char, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // ---- 残影（使用第二个 canvas 做 ping-pong 效果） ----
+  // 很简单：把当前画面半透明叠加到 trail canvas
+  resizeTrail();
+  trailCtx.fillStyle = `rgba(5,5,10,${s.trailFade / 100})`;
+  trailCtx.fillRect(0, 0, W, H);
+  // 把当前粒子画到 trail canvas
+  for (const p of particles) {
+    const px = p.x * W;
+    const py = p.y * H;
+    const sdfVal = sdf.sample(p.x, p.y);
+    const col = getColor(sdfVal, p.life * 0.3);
+    const size = p.size * 0.5;
+    const alpha = p.life * 0.15;
+    trailCtx.font = `600 ${size}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+    trailCtx.textAlign = 'center';
+    trailCtx.textBaseline = 'middle';
+    trailCtx.fillStyle = `rgba(${col.r},${col.g},${col.b},${alpha})`;
+    trailCtx.fillText(p.char, px, py);
+  }
+  // 绘制 trail
+  ctx.drawImage(trailCanvas, 0, 0);
+  ctx.globalCompositeOperation = 'screen';
+  ctx.drawImage(trailCanvas, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+
+// ============================================================
+// 面板控制
+// ============================================================
+function bindUI() {
+  const panel = document.getElementById('panel');
+  document.getElementById('toggle-panel').addEventListener('click', () => {
+    panel.classList.toggle('hidden');
+  });
+
+  ['maxParticles', 'emitRate', 'flowStrength', 'sdfRepel',
+   'damping', 'lifeTime', 'fontSize', 'trailFade'].forEach(id => {
+    const el = document.getElementById(id);
+    const valEl = document.getElementById('v-' + id);
+    el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      state[id] = v;
+      if (valEl) valEl.textContent = v;
+    });
+  });
+
+  document.getElementById('colorTheme').addEventListener('change', (e) => {
+    state.colorTheme = e.target.value;
+  });
+}
+bindUI();
+</script>
+</body>
+</html>
